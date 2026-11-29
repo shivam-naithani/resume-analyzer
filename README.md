@@ -18,23 +18,25 @@ The backend runs on a free instance that sleeps when idle, so the first request 
 
 ## Features
 
-- Upload a text-based PDF resume and paste a job description.
-- Match score from 0 to 100, calculated with TF-IDF weighted cosine similarity.
-- Up to 15 missing keywords, ranked by how much weight they carry in the job description.
+- Upload a text-based PDF resume and paste a job description. A sample resume (with fictional details) and a sample job description are offered on the Analyze page, so the tool can be tried without personal data.
+- Match score from 0 to 100: the share of the job description's keywords that appear in the resume.
+- Up to 15 missing keywords, ranked by how often the job description mentions them.
 - Section breakdown for Education, Skills, Experience and Projects: whether each section was detected, its length, and (except for Education) how many of the job's keywords it contains.
 - Rule-based suggestions for improving the resume.
+- A "How the score is calculated" section on every result, explaining the method in plain words.
 - Sign up and log in with JWT authentication.
 - History of past analyses, with the option to delete one. Deleting an analysis also removes its stored resume text when no other analysis uses it.
+- Friendly behaviour on a host that sleeps when idle: the site asks the backend to wake up as soon as it opens, and shows a notice when a request has been waiting for a long time.
 
 ## How the analysis works
 
 1. **Text extraction.** Apache PDFBox reads the text of the PDF. Encrypted PDFs, PDFs without selectable text (scanned images) and PDFs with too much text are rejected.
-2. **Tokenizing.** Text is lowercased, punctuation is removed, and common stop words and single letters are dropped. A short list of technical terms is kept whole instead of being broken apart: `c++`, `c#`, `f#`, `.net`, `node.js`, `next.js`, `ci/cd`, `pl/sql`, `a/b testing`, `s3`, `ec2`, `kubernetes` (also written `k8s`), `backend`, `frontend`, `full stack`, `problem solving`, `machine learning`, `deep learning`, `data structures`, `object oriented` and `version control`. The `.js` spellings of React, Vue and Express map to `react`, `vue` and `express`.
-3. **Filler words.** Words that fill job postings but are not skills ("required", "strong", "knowledge", "looking") are ignored in the score, the keyword coverage, the missing keywords and the suggestions.
-4. **Score.** The resume and the job description are treated as a two-document corpus. TF-IDF weights (with smoothed IDF) feed a cosine similarity, multiplied by 100 and rounded to one decimal. Raw scores run low by design, so the interface shows no "strong match" labels. Compare the same resume across different job descriptions rather than reading one number as a grade.
-5. **Missing keywords.** Job description terms that do not appear in the resume, ranked by weight in the job description and capped at 15.
-6. **Sections.** Headings are detected from a list of common names, ALL-CAPS heading words, letters spaced out by PDF extraction, and inline headings such as `Skills: ...`. A section needs at least three words to count as present.
-7. **Suggestions.** Rules for low overall overlap (score under 15), low skills coverage (under 25%), the top five missing keywords, sections that could not be detected, and a lack of numbers in Experience or Projects.
+2. **Tokenizing.** Text is lowercased, punctuation is removed, and common stop words and single letters are dropped. A short list of technical terms is kept whole instead of being broken apart: `c++`, `c#`, `f#`, `.net`, `node.js`, `next.js`, `ci/cd`, `pl/sql`, `a/b testing`, `s3`, `ec2`, `kubernetes` (also written `k8s`), `backend`, `frontend`, `full stack`, `problem solving`, `machine learning`, `deep learning`, `data structures`, `object oriented` and `version control`. The `.js` spellings of React, Vue and Express map to `react`, `vue` and `express`, and different spellings of a term (for example "Back-end" and "backend") are treated as one.
+3. **Filler words.** Words that fill job postings but are not skills ("required", "strong", "knowledge", "looking") are ignored in the score, the keyword coverage, the missing keywords and the suggestions. The list is deliberately conservative: words that can be real skills in some roles, such as "design" or "product", are kept.
+4. **Score.** The job description is reduced to its distinct keywords. The score is the share of them that also appear in the resume, rounded to one decimal. A keyword counts once, however often the job description repeats it. A resume that contains every keyword scores 100, whatever else it contains, and extra content in the resume never lowers the score.
+5. **Missing keywords.** Job description keywords that do not appear in the resume, ranked by how often the job description mentions them (ties keep the order of the job description) and capped at 15.
+6. **Sections.** Headings are detected from a list of common names, ALL-CAPS heading words, letters spaced out by PDF extraction, and inline headings such as `Skills: ...`. A section needs at least three words to count as present. The same share used for the score is computed for each section.
+7. **Suggestions.** Rules for a very low score (under 15, meaning almost none of the job's keywords were found), low skills coverage (under 25%), the top five missing keywords, sections that could not be detected, and a lack of numbers in Experience or Projects.
 
 All of this runs inside the application. No external analysis service is called.
 
@@ -52,7 +54,7 @@ All of this runs inside the application. No external analysis service is called.
 
 ```
 resume-analyzer/
-├── client/    React app (Vite)
+├── client/    React app (Vite); client/public holds the sample resume
 ├── server/    Spring Boot API and its Dockerfile
 └── docs/      Screenshots used in this README
 ```
@@ -60,7 +62,7 @@ resume-analyzer/
 - `server/src/main/java/com/resumeanalyzer/` contains the packages `config`, `controller`, `converter`, `dto`, `entity`, `exception`, `repository`, `security` and `service`.
 - The scoring code (`TextTokenizer`, `JobDescriptionFiller`, `ScoringEngine`, `SectionAnalyzer`, `SuggestionEngine`, `PdfExtractor`) is plain Java without framework dependencies, wrapped by thin Spring services.
 - Database migrations are in `server/src/main/resources/db/migration`. Flyway applies them on startup, and Hibernate only validates that the entities match the schema.
-- `client/src` contains `components`, `pages`, `context`, `hooks`, `services` and `utils`.
+- `client/src` contains `components`, `pages`, `context`, `hooks`, `services`, `data` and `utils`.
 
 ## Getting started
 
@@ -116,6 +118,8 @@ npm run dev
 
 The app opens on http://localhost:5173 and talks to http://localhost:8080/api by default. To use another backend, set `VITE_API_URL` (for example in `client/.env.local`).
 
+To try the app without a resume of your own, open the Analyze page and use the sample files: download the sample resume (also stored as `client/public/sample-resume.pdf`) and click "Use sample job description".
+
 ## Configuration
 
 Backend settings, read from environment variables:
@@ -159,13 +163,13 @@ An analysis looks like this (values are illustrative):
   "id": 12,
   "resumeId": 7,
   "jobDescriptionText": "...",
-  "matchScore": 47.8,
-  "missingKeywords": ["kubernetes", "ci/cd"],
+  "matchScore": 69.4,
+  "missingKeywords": ["ci/cd", "docker", "postgresql"],
   "sectionScores": {
-    "education": { "present": true, "wordCount": 24 },
-    "skills": { "present": true, "wordCount": 40, "keywordCoverage": 33.3 },
-    "experience": { "present": true, "wordCount": 45, "keywordCoverage": 25.0 },
-    "projects": { "present": true, "wordCount": 14, "keywordCoverage": 16.7 }
+    "education": { "present": true, "wordCount": 36 },
+    "skills": { "present": true, "wordCount": 30, "keywordCoverage": 44.4 },
+    "experience": { "present": true, "wordCount": 77, "keywordCoverage": 41.7 },
+    "projects": { "present": true, "wordCount": 57, "keywordCoverage": 25.0 }
   },
   "suggestions": ["..."],
   "createdAt": "2026-11-12T07:34:20Z"
@@ -216,7 +220,7 @@ cd server
 mvn test
 ```
 
-The backend suite uses JUnit 5 and Mockito. It covers the tokenizer, scoring, section detection, suggestions, filler words, PDF extraction, ownership and deletion rules, the cleanup job, configuration parsing, the error handler and request validation. For the frontend, run `npm run lint` and `npm run build` from `client`.
+The backend suite has 116 tests, written with JUnit 5 and Mockito. It covers the tokenizer, scoring, section detection, suggestions, filler words, PDF extraction, ownership and deletion rules, the cleanup job, configuration parsing, timestamps, the error handler and request validation. For the frontend, run `npm run lint` and `npm run build` from `client`.
 
 ## Deployment
 
@@ -230,10 +234,10 @@ The app is deployed as three separate parts:
 
 ## Limitations
 
+- **The score measures wording, not experience.** A resume that copies the job description's keywords scores 100. Matching is lexical: there is no understanding of synonyms, so "JS" and "JavaScript", or "Postgres" and "PostgreSQL", do not match each other, and there is no stemming, so "API" and "APIs" count as different words.
+- **The score depends on how much a job description lists.** Every distinct keyword counts, including generic words that are not skills (for example "services" or "code"), so long job descriptions tend to produce lower scores. Compare the same resume across jobs rather than reading one number as a grade.
+- **The tokenizer knows only a fixed list of technical terms.** Terms that are not on the list still break apart, for example `T-SQL`, `Objective-C` and `OAuth2`. A language written as a single letter, such as `C` or `R`, cannot be told apart from ordinary text. "Spring Boot" is deliberately two words, so a resume that mentions only "Spring" still earns partial credit.
 - **Section detection is heuristic.** Unusual headings, two-column layouts, ALL-CAPS job titles that contain a heading word (such as "VOLUNTEER COORDINATOR") and a standalone "Languages" label inside a table-style Skills block can split sections in the wrong place.
-- **The tokenizer knows only a fixed list of technical terms.** Terms that are not on the list still break apart, for example `T-SQL`, `Objective-C` and `OAuth2`. A language written as a single letter, such as `C` or `R`, cannot be told apart from ordinary text. "Spring Boot" is deliberately two words, so a resume that mentions only "Spring" still earns partial credit. There is no stemming, so "API" and "APIs" count as different words.
-- **Matching is lexical.** There is no understanding of synonyms, so "JS" and "JavaScript", or "Postgres" and "PostgreSQL", do not match each other.
-- **Scores are relative.** Raw TF-IDF scores run low, and they are only comparable for the same job description.
 - **Image-only PDFs are not supported.** There is no OCR, and PDFs with unusual layouts can produce text in an odd order.
 - **Results are a snapshot.** An analysis keeps the score and keywords calculated when it was created, even if the scoring rules change later.
 - **The original PDF is not stored.** It can neither be downloaded nor re-analyzed later; only the extracted text is kept.
